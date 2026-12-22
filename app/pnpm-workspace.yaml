@@ -20,6 +20,11 @@ overrides:
     "@bitwarden/cli>semver": ^7.8.6
     "electron-updater>semver": ^7.8.6
     "external-editor>tmp": ^0.2.6
+    # The jsdom of the Bitwarden CLI asks for a vulnerable major
+    "jsdom@26>parse5": ^8.1.1
+    # electron-builder still asks for vulnerable majors: CVE fixes only exist in these ones
+    plist: ^5.0.1
+    tar: ^8.0.2
 
 peerDependencyRules:
     allowAny:
