@@ -12,7 +12,12 @@ import { createHash, createPublicKey, verify } from "node:crypto";
  */
 
 /** Public keys allowed to sign a release (OpenSSH format). Losing all of them stops the automatic updates of the installed applications */
-export const updateSigningKeys: readonly string[] = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIspTtQrw3CzRCBTS52QES2adG4eX4inUTjZ8aLkLrOg"];
+export const updateSigningKeys: readonly string[] = [
+	// elydesk: signs the releases
+	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIspTtQrw3CzRCBTS52QES2adG4eX4inUTjZ8aLkLrOg",
+	// aero-oled-fedora: backup, if the first one is lost
+	"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAPOuL35iSr+QRdjM/iEblwmfWso0AuIK9veVczqHHgK",
+];
 
 /** Purpose of the signature (ssh-keygen -n): a signature made by the same key for something else (git, a file) is refused */
 export const updateSignatureNamespace = "update@elyvault.elyspio.fr";

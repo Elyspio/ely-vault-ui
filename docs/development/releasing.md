@@ -18,7 +18,7 @@ GitHub's Atom feed can list a tag while its release is still a draft. The update
 
 The applications only install releases whose `latest*.yml` is signed by a key listed in `updateSigningKeys` (`app/src/main/modules/update/update.signature.ts`), development builds included. The release script uses `~/.ssh/id_ed25519`, or the path in `ELYVAULT_SIGNING_KEY`, and stops before the builds when its public key is not in the list. `ssh-keygen` asks for the passphrase if the key has one.
 
-- Keep a backup of the private key outside GitHub. Without it, the installed applications refuse every new version and must be reinstalled by hand.
+- Two keys are trusted: the one of the release computer, and a backup on another one. Never put a private key on GitHub. Without any of them, the installed applications refuse every new version and must be reinstalled by hand.
 - To change the key, first publish a version signed with the old key that lists both, then sign with the new one once the applications are updated.
 - Versions without a signature, such as 0.5.2, are refused, including when going back to an older version.
 - Check a release by hand: `ssh-keygen -Y verify -f allowed_signers -I elyvault -n update@elyvault.elyspio.fr -s latest.yml.sig < latest.yml`, with `elyvault <public key>` in `allowed_signers`.
