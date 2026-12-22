@@ -22,6 +22,8 @@ export type AppConfig = {
 	display: {
 		/** Fetches website icons through the server's icon service */
 		showFavicons: boolean;
+		/** Loads the picture of the account from gravatar.com, which receives the hash of its e-mail address */
+		showGravatar: boolean;
 		/** Colors of the application: "system" follows the operating system */
 		theme: ThemeMode;
 		/** Language of the interface: "system" follows the operating system, English when its language is not supported */
@@ -69,6 +71,7 @@ export const defaultAppConfig: AppConfig = {
 	},
 	display: {
 		showFavicons: true,
+		showGravatar: true,
 		theme: "dark",
 		language: "system",
 	},
