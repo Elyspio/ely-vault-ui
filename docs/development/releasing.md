@@ -8,10 +8,20 @@
 4. On an up to date `main`, on Windows, with Docker (or Podman) running and `gh` authenticated, run `pnpm release` from `app/`. It:
     - checks the repository (branch, uncommitted changes, existing tag, version greater than the latest tag), then runs `vp check`, the type check and the tests;
     - builds the Windows installer locally and the Linux packages in a container (`deploy/release/linux.Dockerfile`, at the repository root), in parallel (output lines prefixed `[windows]` / `[linux]`; `pnpm package` runs the same builds without publishing);
+    - signs `latest.yml` and `latest-linux.yml` with the SSH key of the publisher (see [Signing key](#signing-key)) and checks the signatures with the code of the application;
     - pushes the `vX.Y.Z` tag and publishes the release directly (prerelease for a beta) with notes generated from the merged PRs. Never create a draft release.
 5. Add the published release URL to each merged PR included in it.
 
 GitHub's Atom feed can list a tag while its release is still a draft. The updater tries eligible versions from highest to lowest and skips a version when its platform's `latest*.yml` returns HTTP 404. If none has available metadata, it reports no published release; authentication, rate-limit, server, network and malformed-metadata errors still surface. A skipped tag is retried on the next check, so publishing it makes it eligible without restarting the app.
+
+## Signing key
+
+The applications only install releases whose `latest*.yml` is signed by a key listed in `updateSigningKeys` (`app/src/main/modules/update/update.signature.ts`), development builds included. The release script uses `~/.ssh/id_ed25519`, or the path in `ELYVAULT_SIGNING_KEY`, and stops before the builds when its public key is not in the list. `ssh-keygen` asks for the passphrase if the key has one.
+
+- Keep a backup of the private key outside GitHub. Without it, the installed applications refuse every new version and must be reinstalled by hand.
+- To change the key, first publish a version signed with the old key that lists both, then sign with the new one once the applications are updated.
+- Versions without a signature, such as 0.5.2, are refused, including when going back to an older version.
+- Check a release by hand: `ssh-keygen -Y verify -f allowed_signers -I elyvault -n update@elyvault.elyspio.fr -s latest.yml.sig < latest.yml`, with `elyvault <public key>` in `allowed_signers`.
 
 ## Development builds
 

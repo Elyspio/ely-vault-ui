@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import {
 	devReleaseNotes,
@@ -131,15 +134,26 @@ describe("devReleaseNotes", () => {
 	});
 });
 
+describe("release script", () => {
+	it("is loaded by Node without a bundler, with the modules of the application it uses", () => {
+		const script = path.join(import.meta.dirname, "release.ts").replaceAll("\\", "/");
+		expect(() =>
+			execFileSync(process.execPath, ["--input-type=module", "--eval", `await import(${JSON.stringify(pathToFileURL(script).href)})`], { stdio: "pipe" })
+		).not.toThrow();
+	});
+});
+
 describe("releaseAssets", () => {
-	it("lists the installers and the update files", () => {
+	it("lists the installers, the update files and their signature", () => {
 		expect(releaseAssets("elyvault", parseReleaseVersion("1.2.0"))).toEqual([
 			"elyvault-1.2.0-setup.exe",
 			"elyvault-1.2.0-setup.exe.blockmap",
 			"latest.yml",
+			"latest.yml.sig",
 			"elyvault-1.2.0.AppImage",
 			"elyvault_1.2.0_amd64.deb",
 			"latest-linux.yml",
+			"latest-linux.yml.sig",
 		]);
 		// The GitHub publisher writes latest*.yml for the betas too
 		expect(releaseAssets("elyvault", parseReleaseVersion("1.2.0-beta.1"))).toContain("latest-linux.yml");

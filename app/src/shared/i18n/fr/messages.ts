@@ -87,6 +87,9 @@ export const messages: Translation<typeof en> = {
 	sequenceInvalidItem: "Séquence « {{field}} » de l'élément invalide (position {{position}})",
 	sequenceInvalidDefault: "Séquence par défaut invalide : {{detail}}",
 
+	// Updates
+	updateNotSigned: "Version {{version}} refusée : elle n'est pas signée par l'éditeur d'ElyVault",
+
 	// Certificates
 	certificateUnknown: "Certificat inconnu : reconnectez-vous",
 	certificateStillNotTrusted: "Le serveur n'est toujours pas approuvé : {{detail}}",

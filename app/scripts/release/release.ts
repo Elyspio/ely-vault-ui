@@ -13,12 +13,17 @@
  *
  * `pnpm package:linux` (`release.ts package-linux`) only builds the Linux packages: electron-builder cannot build
  * the AppImage from Windows, so it runs in the container there, natively on Linux.
+ *
+ * The update metadata (latest*.yml) of a release is signed with the SSH key of the publisher (`~/.ssh/id_ed25519`, or the
+ * path in `ELYVAULT_SIGNING_KEY`): the applications refuse a release without this signature.
  */
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { homedir } from "node:os";
 import path from "node:path";
 import semver from "semver";
+import { isUpdateSigningKey, signatureExtension, updateSignatureNamespace, verifyUpdateSignature } from "../../src/main/modules/update/update.signature.ts";
 
 export type ReleaseVersion = {
 	version: string;
@@ -159,7 +164,7 @@ export function devReleaseNotes(branch: string, commit: string, previousTag: str
 }
 
 /**
- * Files uploaded to the release: installers, their blockmap and the update files of electron-updater.
+ * Files uploaded to the release: installers, their blockmap, the update files of electron-updater and their signature.
  *
  * The GitHub publisher ignores the version channel: betas and development builds also ship latest*.yml,
  * the only update file read by the release provider (src/main/modules/update/release.provider.ts).
@@ -170,9 +175,11 @@ export function releaseAssets(name: string, release: ReleaseVersion): string[] {
 		`${name}-${version}-setup.exe`,
 		`${name}-${version}-setup.exe.blockmap`,
 		"latest.yml",
+		`latest.yml${signatureExtension}`,
 		`${name}-${version}.AppImage`,
 		`${name}_${version}_amd64.deb`,
 		"latest-linux.yml",
+		`latest-linux.yml${signatureExtension}`,
 	];
 }
 
@@ -295,6 +302,32 @@ async function packageLinux(runtime = process.platform === "linux" ? null : cont
 	);
 }
 
+/** Update files read by the applications, one per platform */
+const updateFiles = ["latest.yml", "latest-linux.yml"];
+
+/**
+ * SSH key signing the update files, checked before the builds: the applications only accept the keys they contain
+ */
+function signingKey() {
+	const keyFile = process.env.ELYVAULT_SIGNING_KEY || path.join(homedir(), ".ssh", "id_ed25519");
+	if (!existsSync(keyFile) || !existsSync(`${keyFile}.pub`)) throw new Error(`Signing key not found: ${keyFile} (and its .pub file), or set ELYVAULT_SIGNING_KEY`);
+	if (!isUpdateSigningKey(readFileSync(`${keyFile}.pub`, "utf-8"))) {
+		throw new Error(`${keyFile} is not a signing key of the application (updateSigningKeys in src/main/modules/update/update.signature.ts)`);
+	}
+	return keyFile;
+}
+
+/**
+ * Signs the update files, then checks them with the code of the application (ssh-keygen asks for the passphrase of the key, if any)
+ */
+async function signUpdateFiles(keyFile: string) {
+	for (const name of updateFiles) {
+		const file = path.join(distDir, name);
+		await run("ssh-keygen", ["-Y", "sign", "-f", keyFile, "-n", updateSignatureNamespace, file]);
+		if (!verifyUpdateSignature(readFileSync(file, "utf-8"), readFileSync(file + signatureExtension, "utf-8"))) throw new Error(`Invalid signature of ${name}`);
+	}
+}
+
 async function checkCode() {
 	await run("pnpm", ["exec", "vp", "check"]);
 	await run("pnpm", ["typecheck"]);
@@ -302,9 +335,9 @@ async function checkCode() {
 }
 
 /**
- * Builds both platforms into a clean dist/ and returns the release assets
+ * Builds both platforms into a clean dist/ and returns the release assets; without a key (local packages), the update files are not signed
  */
-async function buildAssets(name: string, release: ReleaseVersion, runtime: string, version?: string) {
+async function buildAssets(name: string, release: ReleaseVersion, runtime: string, keyFile: string | null, version?: string) {
 	rmSync(path.join(rootDir, "out"), { recursive: true, force: true });
 	rmSync(distDir, { recursive: true, force: true });
 	mkdirSync(distDir);
@@ -321,7 +354,11 @@ async function buildAssets(name: string, release: ReleaseVersion, runtime: strin
 	const failures = builds.filter((build): build is PromiseRejectedResult => build.status === "rejected").map((build) => (build.reason as Error).message);
 	if (failures.length > 0) throw new Error(`Build failed:\n- ${failures.join("\n- ")}`);
 
-	const assets = releaseAssets(name, release).map((file) => path.join(distDir, file));
+	if (keyFile) await signUpdateFiles(keyFile);
+
+	const assets = releaseAssets(name, release)
+		.filter((file) => keyFile || !file.endsWith(signatureExtension))
+		.map((file) => path.join(distDir, file));
 	const missing = assets.filter((file) => !existsSync(file));
 	if (missing.length > 0) throw new Error(`Missing release artifacts:\n- ${missing.join("\n- ")}`);
 	return assets;
@@ -346,9 +383,10 @@ async function main() {
 	const problems = releaseProblems(release, repository);
 	if (problems.length > 0) throw new Error(`Cannot release:\n- ${problems.join("\n- ")}`);
 	const runtime = checkTools();
+	const keyFile = signingKey();
 
 	await checkCode();
-	const assets = await buildAssets(packageJson.name, release, runtime);
+	const assets = await buildAssets(packageJson.name, release, runtime, keyFile);
 
 	await run("git", ["tag", "--annotate", release.tag, "--message", release.tag]);
 	await run("git", ["push", "origin", release.tag]);
@@ -368,7 +406,7 @@ async function main() {
 async function packageAll() {
 	if (process.platform !== "win32") throw new Error("Both platforms are built from Windows: the NSIS installer is built locally");
 	const packageJson = readPackageJson();
-	const assets = await buildAssets(packageJson.name, parseReleaseVersion(packageJson.version), containerRuntime());
+	const assets = await buildAssets(packageJson.name, parseReleaseVersion(packageJson.version), containerRuntime(), null);
 	console.log(`\nPackages built:\n- ${assets.join("\n- ")}`);
 }
 
@@ -380,6 +418,7 @@ async function mainDev() {
 	const problems = devReleaseProblems(repository);
 	if (problems.length > 0) throw new Error(`Cannot release a development build:\n- ${problems.join("\n- ")}`);
 	const runtime = checkTools();
+	const keyFile = signingKey();
 
 	const tags = remoteTags();
 	const release = nextDevVersion(packageJson.version, tags);
@@ -387,7 +426,7 @@ async function mainDev() {
 	console.log(`Development build ${release.tag} from ${repository.branch}`);
 
 	await checkCode();
-	const assets = await buildAssets(packageJson.name, release, runtime, release.version);
+	const assets = await buildAssets(packageJson.name, release, runtime, keyFile, release.version);
 
 	const commit = output("git", ["rev-parse", "--short", "HEAD"]);
 	const range = previousTag && succeeds("git", ["rev-parse", "--verify", "--quiet", `${previousTag}^{commit}`]) ? `${previousTag}..HEAD` : "HEAD";
