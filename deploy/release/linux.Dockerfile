@@ -1,7 +1,7 @@
 # Builds the Linux packages (AppImage, deb) from Windows: app/scripts/release/release.ts builds it from the repository root, mounts app/dist and runs it
 FROM node:26-bookworm
 
-ARG PNPM_VERSION=12.5.1
+ARG PNPM_VERSION=12.30.1
 WORKDIR /project
 
 # electronuserland/builder stops at Node 24: install the few system tools electron-builder needs for the deb target
