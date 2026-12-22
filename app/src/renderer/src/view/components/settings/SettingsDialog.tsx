@@ -262,6 +262,12 @@ export function SettingsDialog() {
 										onChange={(_, checked) => update((c) => ({ ...c, display: { ...c.display, showFavicons: checked } }))}
 									/>
 								</Setting>
+								<Setting label={t("display.gravatar.label")} description={t("display.gravatar.description")}>
+									<Switch
+										checked={config.display.showGravatar}
+										onChange={(_, checked) => update((c) => ({ ...c, display: { ...c.display, showGravatar: checked } }))}
+									/>
+								</Setting>
 							</Group>
 						)}
 						{active === "autoType" && (

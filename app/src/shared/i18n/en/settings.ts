@@ -41,6 +41,7 @@ export const settings = {
 			system: "System",
 		},
 		favicons: { label: "Website icons", description: "Fetched through your server's icon service" },
+		gravatar: { label: "Gravatar picture", description: "Account picture from gravatar.com, which receives a hash of your email address" },
 	},
 	autoType: {
 		unavailable: "Unavailable",

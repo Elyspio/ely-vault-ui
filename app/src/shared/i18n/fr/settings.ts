@@ -46,6 +46,7 @@ export const settings: Translation<typeof en> = {
 			system: "Système",
 		},
 		favicons: { label: "Icônes des sites web", description: "Récupérées via le service d'icônes de votre serveur" },
+		gravatar: { label: "Photo Gravatar", description: "Photo du compte depuis gravatar.com, qui reçoit une empreinte de votre adresse e-mail" },
 	},
 	autoType: {
 		unavailable: "Indisponible",
