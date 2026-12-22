@@ -3,10 +3,17 @@ import type { AppUpdater } from "electron-updater";
 import { computeReleaseNotes, GitHubProvider } from "electron-updater/out/providers/GitHubProvider";
 import { parseUpdateInfo, type ProviderRuntimeOptions } from "electron-updater/out/providers/Provider";
 import { newUrlFromBase } from "electron-updater/out/util";
+import semver from "semver";
 import type { UpdateChannel } from "@shared/config/app.config";
+import { appMessage } from "@shared/i18n/message";
 import { pickReleaseTag } from "./update.status";
+import { signatureExtension, updateSigningKeys, verifyUpdateSignature } from "./update.signature";
 
 type ReleaseInfo = Awaited<ReturnType<GitHubProvider["getLatestVersion"]>>;
+
+function unsignedError(tag: string) {
+	return newError(appMessage("updateNotSigned", { version: tag.replace(/^v/, "") }), "ERR_UPDATER_INVALID_SIGNATURE");
+}
 
 const tagRegExp = /\/tag\/(v?[^/]+)$/;
 
@@ -17,8 +24,11 @@ const tagRegExp = /\/tag\/(v?[^/]+)$/;
  * releases (dev → beta → stable) and the highest version wins ({@link pickReleaseTag}). Every release ships
  * latest*.yml (scripts/release/release.ts), downloads and SHA-512 checks are unchanged. The Atom feed can list tags
  * whose release is still a draft: only versions with publicly downloadable update metadata are offered.
+ *
+ * The metadata must be signed by the publisher ({@link verifyUpdateSignature}) and describe the version of its tag. Otherwise
+ * the check fails instead of falling back to another version: the release was not published by scripts/release/release.ts.
  */
-export function releaseProvider(owner: string, repo: string, getChannel: () => UpdateChannel): CustomPublishOptions {
+export function releaseProvider(owner: string, repo: string, getChannel: () => UpdateChannel, signingKeys = updateSigningKeys): CustomPublishOptions {
 	class ReleaseProvider extends GitHubProvider {
 		private readonly releasesPath = `/${owner}/${repo}/releases`;
 
@@ -63,12 +73,27 @@ export function releaseProvider(owner: string, repo: string, getChannel: () => U
 					candidates = candidates.filter((candidate) => candidate.tag !== tag);
 					continue;
 				}
+				await this.checkSignature(release.tag, channelFile, rawData ?? "", cancellationToken);
 				const info = parseUpdateInfo(rawData, channelFile, channelFileUrl);
+				// Signed metadata of another version published again under this tag
+				if (info.version !== semver.clean(release.tag)) throw unsignedError(release.tag);
 				info.releaseName ??= release.entry.elementValueOrEmpty("title");
 				info.releaseNotes ??= computeReleaseNotes(this.appUpdater.currentVersion, this.appUpdater.fullChangelog, feed, release.entry);
 				return { tag: release.tag, ...info };
 			}
 			throw newError("No published versions on GitHub", "ERR_UPDATER_NO_PUBLISHED_VERSIONS");
+		}
+
+		private async checkSignature(tag: string, channelFile: string, content: string, cancellationToken: CancellationToken) {
+			const url = newUrlFromBase(`${this.releasesPath}/download/${tag}/${channelFile}${signatureExtension}`, this.baseUrl);
+			let signature: string | null;
+			try {
+				signature = await this.httpRequest(url, null, cancellationToken);
+			} catch (error) {
+				if (error instanceof HttpError && error.statusCode === 404) throw unsignedError(tag);
+				throw error;
+			}
+			if (!verifyUpdateSignature(content, signature ?? "", signingKeys)) throw unsignedError(tag);
 		}
 	}
 

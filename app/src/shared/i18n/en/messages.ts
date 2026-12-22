@@ -88,6 +88,9 @@ export const messages = {
 	sequenceInvalidItem: 'Invalid "{{field}}" sequence of the item (position {{position}})',
 	sequenceInvalidDefault: "Invalid default sequence: {{detail}}",
 
+	// Updates
+	updateNotSigned: "Version {{version}} refused: it is not signed by the publisher of ElyVault",
+
 	// Certificates
 	certificateUnknown: "Unknown certificate: log in again",
 	certificateStillNotTrusted: "The server is still not trusted: {{detail}}",

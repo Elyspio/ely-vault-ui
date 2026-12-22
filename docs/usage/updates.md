@@ -13,4 +13,4 @@ The application updates itself from the GitHub releases (Windows installer, AppI
 
 To publish a version: [Releasing](../development/releasing.md).
 
-The files are downloaded over HTTPS from GitHub and verified by their SHA-512 hash (`latest.yml`). The Windows installer is not signed: SmartScreen warns on the first install. On Linux, updating the `.deb` asks for the administrator password (`pkexec`).
+The files are downloaded over HTTPS from GitHub and verified by their SHA-512 hash (`latest.yml`), which must be signed with the SSH key of the publisher (see [Security](../technical/security.md)). A version without this signature is refused, with a message in **Settings → Updates**. The Windows installer is not signed: SmartScreen warns on the first install. On Linux, updating the `.deb` asks for the administrator password (`pkexec`).

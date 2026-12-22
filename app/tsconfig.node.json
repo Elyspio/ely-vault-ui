@@ -13,6 +13,7 @@
 			"@shared/*": ["./src/shared/*"]
 		},
 		"resolveJsonModule": true,
+		"rewriteRelativeImportExtensions": true,
 		"sourceMap": true,
 		"target": "ESNext",
 		"types": ["electron-vite/node"],

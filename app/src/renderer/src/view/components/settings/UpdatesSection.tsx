@@ -6,6 +6,7 @@ import { useAppDispatch, useAppSelector } from "@store";
 import { checkForUpdate, downloadUpdate, installUpdate } from "@modules/update/update.async.actions";
 import type { UpdateStatus } from "@shared/types/update.types";
 import { formatRelative } from "@view/utils/date.utils";
+import { translateMessage } from "@core/utils/message.utils";
 import { ReleaseNotes } from "./ReleaseNotes";
 
 type T = TFunction<"settings">;
@@ -140,7 +141,7 @@ function description(status: UpdateStatus, t: T) {
 		case "downloaded":
 			return status.downgrade ? t("updates.description.installedOnRestart") : t("updates.description.installedOnRestartOrQuit");
 		case "error":
-			return status.error ?? "";
+			return translateMessage(status.error ?? "");
 		default:
 			return t("updates.description.installedVersion", { version: status.currentVersion });
 	}
