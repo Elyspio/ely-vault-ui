@@ -32,19 +32,19 @@ export function GeneratorDialog() {
 	const focus = useDialogFocus(() => copyRef.current, !!password);
 
 	const generate = useCallback(
-		async (next: PasswordGeneratorOptions) => {
-			try {
-				setPassword(await webContainer.get(VaultService).generatePassword(next));
-			} catch (error) {
-				dispatch(showToast(ipcErrorMessage(error), "error"));
-			}
-		},
+		(next: PasswordGeneratorOptions) =>
+			webContainer
+				.get(VaultService)
+				.generatePassword(next)
+				.then(setPassword, (error: unknown) => dispatch(showToast(ipcErrorMessage(error), "error"))),
 		[dispatch]
 	);
 
 	useEffect(() => {
-		if (open) void generate(options);
-		else setPassword("");
+		if (!open) return;
+		void generate(options);
+		// The password is not kept once the dialog is closed
+		return () => setPassword("");
 		// Only when opening: option changes regenerate on their own
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [open]);

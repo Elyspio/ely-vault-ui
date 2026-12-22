@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, type StdioOptions } from "node:child_process";
 import { createRequire } from "node:module";
 import { inject, injectable } from "inversify";
 import { LogModule } from "../log.module";
@@ -7,8 +7,19 @@ import { CertificateModule } from "../security/certificate.module";
 import { log } from "@main/utils/logs.utils";
 import { BwError, type BwMessage, type BwResponse, type BwStatus } from "./bw.types";
 import type { TwoFactorMethod } from "@shared/types/vault.types";
+import { appMessage } from "@shared/i18n/message";
 
 const SSO_TIMEOUT_MS = 5 * 60 * 1000;
+
+/**
+ * Variables of the user's environment never given to the CLI: they would turn off its certificate checks, load code into it,
+ * print its requests, or replace its own settings and session (`BW_*`)
+ */
+const UNSAFE_ENV = /^(BW_.*|BITWARDENCLI_.*|NODE_TLS_REJECT_UNAUTHORIZED|NODE_OPTIONS|NODE_PATH|NODE_DEBUG|NODE_DEBUG_NATIVE|NODE_V8_COVERAGE|SSLKEYLOGFILE)$/i;
+
+export function safeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	return Object.fromEntries(Object.entries(env).filter(([name]) => !UNSAFE_ENV.test(name)));
+}
 
 /**
  * Runs the official Bitwarden CLI (`@bitwarden/cli`) with the Electron binary in Node mode.
@@ -38,7 +49,7 @@ export class BwCliModule extends LogModule {
 	 */
 	public getEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 		return {
-			...process.env,
+			...safeEnv(process.env),
 			ELECTRON_RUN_AS_NODE: "1",
 			BITWARDENCLI_APPDATA_DIR: this.mainContextModule.bitwardenDataFolder,
 			BW_NOINTERACTION: "true",
@@ -49,15 +60,15 @@ export class BwCliModule extends LogModule {
 	/**
 	 * Spawns a long-running CLI process (used for `bw serve`)
 	 */
-	public spawn(args: string[], extraEnv: Record<string, string> = {}, signal?: AbortSignal): ChildProcess {
+	public spawn(args: string[], extraEnv: Record<string, string> = {}, options: { signal?: AbortSignal; stdio?: StdioOptions } = {}): ChildProcess {
 		// Authorities approved in the application (private PKI, self-signed server)
 		const trust = this.certificateModule.cliTrust();
 		// Offline, the CLI leaves failed token refreshes unhandled: they must not kill `bw serve` while the vault is open
 		return spawn(process.execPath, ["--unhandled-rejections=warn", ...trust.args, this.bwPath, ...args], {
 			env: this.getEnv({ ...trust.env, ...extraEnv }),
-			stdio: ["ignore", "pipe", "pipe"],
+			stdio: options.stdio ?? ["ignore", "pipe", "pipe"],
 			windowsHide: true,
-			signal,
+			signal: options.signal,
 		});
 	}
 
@@ -68,8 +79,8 @@ export class BwCliModule extends LogModule {
 	 */
 	public async run<T>(args: string[], extraEnv: Record<string, string> = {}, options: { interactive?: boolean; signal?: AbortSignal } = {}): Promise<T> {
 		const child = options.interactive
-			? this.spawn([...args, "--response"], { ...extraEnv, BW_NOINTERACTION: "false" }, options.signal)
-			: this.spawn([...args, "--response", "--nointeraction"], extraEnv, options.signal);
+			? this.spawn([...args, "--response"], { ...extraEnv, BW_NOINTERACTION: "false" }, { signal: options.signal })
+			: this.spawn([...args, "--response", "--nointeraction"], extraEnv, { signal: options.signal });
 
 		let stdout = "";
 		let stderr = "";
@@ -111,6 +122,8 @@ export class BwCliModule extends LogModule {
 
 	@log("info")
 	public async login(email: string, password: string, twoFactor?: { method: TwoFactorMethod; code: string }) {
+		// An address starting with a dash would be read as an option of the CLI
+		if (email.startsWith("-")) throw new BwError(appMessage("incorrectCredentials"));
 		const args = ["login", email, "--passwordenv", "BW_LOGIN_PASSWORD"];
 		if (twoFactor) {
 			// Without code, the e-mail method only asks the server to send one

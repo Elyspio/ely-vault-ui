@@ -7,28 +7,22 @@ allowBuilds:
     koffi: true
 
 catalog:
-    vite: npm:@voidzero-dev/vite-plus-core@1.1.0
-    vite-plus: 1.1.0
+    vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+    vite-plus: 1.11.1
 
 overrides:
     vite: "catalog:"
+    # The Bitwarden CLI pins versions with published advisories: patched releases of the same major
+    "@bitwarden/cli>multer": ^2.5.0
+    "@koa/multer>multer": ^2.5.0
+    "@bitwarden/cli>node-forge": ^1.4.5
+    "@bitwarden/cli>papaparse": ^5.7.1
+    "@bitwarden/cli>semver": ^7.8.6
+    "electron-updater>semver": ^7.8.6
+    "external-editor>tmp": ^0.2.6
 
 peerDependencyRules:
     allowAny:
         - vite
     allowedVersions:
         vite: "*"
-
-minimumReleaseAgeExclude:
-    - "@elyspio/vite-eslint-config@8.0.0-rc.0"
-    - "@voidzero-dev/vite-plus-core@1.0.0-rc.0"
-    - "@voidzero-dev/vite-plus-darwin-arm64@1.0.0-rc.0"
-    - "@voidzero-dev/vite-plus-darwin-x64@1.0.0-rc.0"
-    - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.0.0-rc.0"
-    - "@voidzero-dev/vite-plus-linux-arm64-musl@1.0.0-rc.0"
-    - "@voidzero-dev/vite-plus-linux-x64-gnu@1.0.0-rc.0"
-    - "@voidzero-dev/vite-plus-linux-x64-musl@1.0.0-rc.0"
-    - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.0.0-rc.0"
-    - "@voidzero-dev/vite-plus-win32-x64-msvc@1.0.0-rc.0"
-    - vite-plus@1.0.0-rc.0
-    - "@bitwarden/cli@2026.9.1"

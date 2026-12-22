@@ -3,9 +3,9 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import fs from "node:fs";
-import net, { type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { BwServeConnection, serveArgs, serveStdio } from "@main/modules/bitwarden/bw.serve.connection";
 import type { BwFolder, BwItem, BwList, BwResponse } from "@main/modules/bitwarden/bw.types";
 import { CipherType, type IdentityKey, type ItemDraft } from "@shared/types/vault.types";
 
@@ -56,31 +56,19 @@ function bwSync<T>(env: NodeJS.ProcessEnv, ...args: string[]): T {
 	return response.data;
 }
 
-/** Free TCP port on 127.0.0.1 */
-function freePort(): Promise<number> {
-	return new Promise((resolve, reject) => {
-		const server = net.createServer();
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", () => {
-			const { port } = server.address() as AddressInfo;
-			server.close(() => resolve(port));
-		});
-	});
-}
-
 /** A logged-in CLI with its own data dir and a running `bw serve` */
 export class BwSession {
 	private child: ChildProcess | null = null;
 
 	private constructor(
-		private readonly port: number,
+		private readonly connection: BwServeConnection,
 		private readonly dataDir: string,
 		child: ChildProcess
 	) {
 		this.child = child;
 	}
 
-	/** Logs the CLI into the account in a new data dir, then starts `bw serve` on a free port */
+	/** Logs the CLI into the account in a new data dir, then starts `bw serve` on a private socket, like the application */
 	static async open(vault: DevVault): Promise<BwSession> {
 		const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "elyvault-live-"));
 		const env = { ...process.env, BITWARDENCLI_APPDATA_DIR: dataDir, BW_PASSWORD: vault.password };
@@ -90,13 +78,11 @@ export class BwSession {
 			bwSync(env, "config", "server", vault.serverUrl);
 			const session = bwSync<{ raw: string }>(env, "login", vault.email, "--passwordenv", "BW_PASSWORD").raw;
 
-			const port = await freePort();
-			const child = spawn(process.execPath, [bwPath, "serve", "--hostname", "127.0.0.1", "--port", String(port)], {
-				env: { ...env, BW_SESSION: session },
-				stdio: "ignore",
-			});
-			started = new BwSession(port, dataDir, child);
-			await started.waitReady();
+			const child = spawn(process.execPath, [bwPath, ...serveArgs], { env: { ...env, BW_SESSION: session }, stdio: serveStdio });
+			child.stdout!.resume();
+			child.stderr!.resume();
+			started = new BwSession(new BwServeConnection(child), dataDir, child);
+			await started.connection.request("GET", "/status", undefined, 30_000);
 			return started;
 		} catch (error) {
 			await started?.stop();
@@ -105,27 +91,9 @@ export class BwSession {
 		}
 	}
 
-	private async waitReady(): Promise<void> {
-		for (let attempt = 0; attempt < 150; attempt++) {
-			if (this.child && this.child.exitCode !== null) throw new Error("bw serve exited before it was ready");
-			try {
-				await this.send("GET", "/status");
-				return;
-			} catch {
-				await new Promise<void>((resolve) => setTimeout(resolve, 200));
-			}
-		}
-		throw new Error("bw serve did not answer on 127.0.0.1 within 30 seconds");
-	}
-
 	/** Raw answer of `bw serve`: failures come back as `{ success: false, message }` with HTTP 400 */
 	async send<T = unknown>(method: string, route: string, body?: unknown): Promise<BwResponse<T>> {
-		const response = await fetch(`http://127.0.0.1:${this.port}${route}`, {
-			method,
-			headers: { "Content-Type": "application/json" },
-			body: body === undefined ? undefined : JSON.stringify(body),
-		});
-		return (await response.json()) as BwResponse<T>;
+		return JSON.parse((await this.connection.request(method, route, body)).text) as BwResponse<T>;
 	}
 
 	/** Like {@link send} but throws the CLI message on failure */

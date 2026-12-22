@@ -1,22 +1,28 @@
 import type { ChildProcess } from "node:child_process";
-import net from "node:net";
 import { inject, injectable } from "inversify";
 import { LogModule } from "../log.module";
 import { BwCliModule } from "./bw.cli.module";
+import { BwServeConnection, serveArgs, serveStdio } from "./bw.serve.connection";
 import { log } from "@main/utils/logs.utils";
 import { BwError, type BwResponse } from "./bw.types";
 
+/** Wait for the first answer of the CLI, which loads its vault data before serving */
+const START_TIMEOUT_MS = 30_000;
+/** A request without answer after this time ends the server: the ones behind it would wait forever */
+const REQUEST_TIMEOUT_MS = 120_000;
+/** Requests run one after the other: locking does not wait longer than this for the one in progress */
+const LOCK_TIMEOUT_MS = 2000;
+
 /**
- * Lifecycle of the `bw serve` REST API, bound to 127.0.0.1 on a random port.
+ * Lifecycle of the `bw serve` REST API, on a private socket inherited by the CLI process ({@link BwServeConnection}).
  *
- * `bw serve` has no authentication: once unlocked, any local process reaching the port can read the vault.
- * Mitigations: loopback only, random port, requests with an Origin header refused by the CLI (no browser CSRF),
- * vault locked as soon as possible (auto-lock, system lock, quit). Only the main process talks to it.
+ * `bw serve` has no authentication: it never listens on a port nor a named socket, which any local process could use to
+ * read an unlocked vault. Only this process holds the other end.
  */
 @injectable()
 export class BwServeModule extends LogModule {
 	private process: ChildProcess | null = null;
-	private port: number | null = null;
+	private connection: BwServeConnection | null = null;
 	private starting: Promise<void> | null = null;
 	private readonly exitListeners: (() => void)[] = [];
 
@@ -37,7 +43,7 @@ export class BwServeModule extends LogModule {
 	 * Starts the server if needed and waits until it answers
 	 */
 	public async ensureStarted() {
-		if (this.process && this.port) return;
+		if (this.process && !this.starting) return;
 		this.starting ??= this.start().finally(() => {
 			this.starting = null;
 		});
@@ -46,50 +52,61 @@ export class BwServeModule extends LogModule {
 
 	@log("info")
 	private async start() {
-		const port = await getFreePort();
-		const child = this.bwCliModule.spawn(["serve", "--hostname", "127.0.0.1", "--port", String(port)]);
+		const child = this.bwCliModule.spawn(serveArgs, {}, { stdio: serveStdio });
+		const connection = new BwServeConnection(child);
 
 		child.stderr!.on("data", (data: Buffer) => this.logger.warn("bw serve stderr", data.toString("utf-8").slice(0, 300)));
 		child.once("exit", (code, signal) => {
 			this.logger.info("bw serve exited", { code, signal });
 			if (this.process === child) {
 				this.process = null;
-				this.port = null;
+				this.connection = null;
 				for (const listener of this.exitListeners) listener();
 			}
 		});
 
 		this.process = child;
-		this.port = port;
+		this.connection = connection;
 
-		for (let attempt = 0; attempt < 100; attempt++) {
-			if (!this.process) throw new BwError("The Bitwarden CLI server stopped while starting");
-			try {
-				await this.request("GET", "/status");
-				return;
-			} catch (error) {
-				if (error instanceof BwError) return;
-				await new Promise((resolve) => setTimeout(resolve, 100));
-			}
+		try {
+			// Waits in the socket until the CLI reads it: no polling needed
+			await connection.request("GET", "/status", undefined, START_TIMEOUT_MS);
+		} catch (error) {
+			this.logger.error("bw serve did not start", error instanceof Error ? error.message : String(error));
+			if (this.process === child) await this.stop();
+			throw new BwError("The Bitwarden CLI server did not start");
 		}
-
-		await this.stop();
-		throw new BwError("The Bitwarden CLI server did not start");
 	}
 
 	/**
-	 * Locks the vault and stops the server. Needed before CLI commands that write the CLI data file (login, logout, config).
+	 * Locks the vault, by stopping the server when it is busy or fails: the decrypted vault never outlives the lock
+	 */
+	public async lock() {
+		if (!this.process) return;
+		if (!(await this.tryLock())) await this.stop();
+	}
+
+	private async tryLock() {
+		return await Promise.race([
+			this.request("POST", "/lock").then(
+				() => true,
+				() => false
+			),
+			new Promise<boolean>((resolve) => setTimeout(() => resolve(false), LOCK_TIMEOUT_MS)),
+		]);
+	}
+
+	/**
+	 * Stops the server, and the unlocked vault with it. Needed before CLI commands that write the CLI data file (login, logout, config).
 	 */
 	@log("info")
 	public async stop() {
 		const child = this.process;
 		if (!child) return;
 
-		await this.request("POST", "/lock").catch(() => undefined);
-
-		// Cleared first: the exit that follows is expected
+		// Cleared first: the exit that follows is expected. The decrypted vault only lives in the memory of the process
 		this.process = null;
-		this.port = null;
+		this.connection = null;
 		const exited = new Promise((resolve) => child.once("exit", resolve));
 		child.kill();
 		await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 3000))]);
@@ -99,36 +116,17 @@ export class BwServeModule extends LogModule {
 	 * Calls the API and unwraps its envelope; an unsuccessful answer throws a {@link BwError}
 	 */
 	public async request<T>(method: "GET" | "POST" | "PUT" | "DELETE", route: string, body?: unknown): Promise<T> {
-		if (!this.port) throw new BwError("The Bitwarden CLI server is not running");
-
-		const init: RequestInit = { method };
-		if (body !== undefined) {
-			init.headers = { "Content-Type": "application/json" };
-			init.body = JSON.stringify(body);
-		}
-		const response = await fetch(`http://127.0.0.1:${this.port}${route}`, init);
+		if (!this.connection) throw new BwError("The Bitwarden CLI server is not running");
 
 		// Unhandled CLI errors answer a plain "Internal Server Error"
-		const text = await response.text();
+		const { status, text } = await this.connection.request(method, route, body, REQUEST_TIMEOUT_MS);
 		let json: BwResponse<T>;
 		try {
 			json = JSON.parse(text) as BwResponse<T>;
 		} catch {
-			throw new BwError(`bw serve ${route}: HTTP ${response.status} ${text.slice(0, 200)}`);
+			throw new BwError(`bw serve ${route}: HTTP ${status} ${text.slice(0, 200)}`);
 		}
 		if (!json.success) throw new BwError(json.message);
 		return json.data;
 	}
-}
-
-function getFreePort() {
-	return new Promise<number>((resolve, reject) => {
-		const server = net.createServer();
-		server.unref();
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", () => {
-			const { port } = server.address() as net.AddressInfo;
-			server.close(() => resolve(port));
-		});
-	});
 }

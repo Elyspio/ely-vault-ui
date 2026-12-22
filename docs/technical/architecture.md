@@ -3,13 +3,13 @@
 [← Documentation](../README.md)
 
 ```text
-Renderer (React, MUI)  ──IPC──▶  Main process  ──HTTP 127.0.0.1──▶  bw serve  ──HTTPS──▶  Vaultwarden server
+Renderer (React, MUI)  ──IPC──▶  Main process  ──private socket──▶  bw serve  ──HTTPS──▶  Vaultwarden server
    no secret                    secrets in memory                    (@bitwarden/cli)
 ```
 
 - The Bitwarden CLI runs with the Electron binary in Node mode (`ELECTRON_RUN_AS_NODE`): no `bw` installation needed.
 - Its data (encrypted vault, tokens) is isolated in `%LOCALAPPDATA%/elyvault/bitwarden`, separate from a global installation.
-- Login: `bw login` (password passed through an environment variable, never as an argument), then `bw serve` on `127.0.0.1` with a random port, unlocked through `POST /unlock`.
+- Login: `bw login` (password passed through an environment variable, never as an argument), then `bw serve` on a socket inherited from the main process (`bw.serve.connection.ts`, no port), unlocked through `POST /unlock`. Requests run one after the other on this single connection: a lock that waits more than 2 seconds behind one stops the server, and the periodic sync is skipped while the vault server does not answer.
 - After each successful unlock (master password or Windows Hello), the vault forces an authenticated sync before loading its snapshot (`POST /sync?force=true`), bypassing the CLI's account revision check. If sync fails, offline access is allowed only within 24 hours (or the shorter *Offline access* setting, `security.offlineAccessMinutes`) of ElyVault's last successful verification for that account and server. Missing or invalid evidence requires online verification. Explicit authentication rejection immediately locks access until online sign-in. Main-process timers enforce the deadline, observe clock rollback, and force a sync every 15 minutes while unlocked and on resume. Background snapshots reach the renderer through `vault:snapshot` and are discarded when locked.
 
 ### Write flow
@@ -28,7 +28,7 @@ Keys of SSH items are generated or converted in the main process (`ssh.key.modul
 | Layer     | Technologies                                               |
 | --------- | ---------------------------------------------------------- |
 | Interface | React 19, MUI 9, Redux Toolkit                             |
-| Desktop   | Electron 44, electron-vite, electron-builder               |
+| Desktop   | Electron 45, electron-vite, electron-builder               |
 | Main      | Inversify (dependency injection), winston, koffi (FFI)     |
 | Tooling   | TypeScript 7, vite-plus (format, lint, tests), pnpm        |
 

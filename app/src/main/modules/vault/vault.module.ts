@@ -72,6 +72,8 @@ export class VaultModule extends LogModule {
 	/** scrypt hash of the master password, kept in memory while unlocked to check reprompts offline */
 	private repromptVerifier: { salt: Buffer; hash: Buffer } | null = null;
 	private repromptValidUntil = 0;
+	/** Unlocks in progress: the CLI is already unlocked while the snapshot is not loaded yet */
+	private unlocking = 0;
 	private readonly icons = new Map<string, string | null>();
 	private serverUrl: string | null = null;
 	private accessTimer: NodeJS.Timeout | null = null;
@@ -125,10 +127,11 @@ export class VaultModule extends LogModule {
 		}
 		if (template.status === "unlocked" && !this.snapshot) {
 			// A CLI unlock alone is not an authorized ElyVault session.
-			await this.bwServeModule.request("POST", "/lock").catch(() => this.bwServeModule.stop());
+			if (!this.unlocking) await this.bwServeModule.lock();
 			template = { ...template, status: "locked" };
 		}
-		if (template.status !== "unlocked") this.clear();
+		// An unlock in progress keeps its session: it ends unlocked, or locks by itself
+		if (template.status !== "unlocked" && !this.unlocking) this.clear();
 		const signedIn = template.status !== "unauthenticated";
 		// First state of an account: its server is checked in the background, an unreachable one comes with `session:state`
 		if (signedIn && this.serverReachable === null) void this.probeServer();
@@ -189,6 +192,15 @@ export class VaultModule extends LogModule {
 
 	@log("info")
 	public async unlock(password: string): Promise<UnlockResult> {
+		this.unlocking++;
+		try {
+			return await this.openVault(password);
+		} finally {
+			this.unlocking--;
+		}
+	}
+
+	private async openVault(password: string): Promise<UnlockResult> {
 		await this.bwServeModule.ensureStarted();
 		const { template } = await this.bwServeModule.request<BwStatus>("GET", "/status");
 		this.serverUrl = template.serverUrl;
@@ -320,9 +332,7 @@ export class VaultModule extends LogModule {
 			this.logger.warn("Could not persist access clock before locking");
 		}
 		this.clear();
-		if (this.bwServeModule.isRunning) {
-			await this.bwServeModule.request("POST", "/lock").catch(() => this.bwServeModule.stop());
-		}
+		await this.bwServeModule.lock();
 		await this.clipboardModule.clearIfOwned();
 		this.ipcModule.sendToMainWindow("session:state", await this.getState());
 	}
@@ -551,7 +561,8 @@ export class VaultModule extends LogModule {
 				dataUrl = `data:${contentType.split(";")[0]};base64,${buffer.toString("base64")}`;
 			}
 		} catch (error) {
-			this.logger.debug("Icon fetch failed", host, errorMessage(error));
+			// Without the host: the log must not list the websites of the vault
+			this.logger.debug("Icon fetch failed", errorMessage(error));
 		}
 
 		this.icons.set(host, dataUrl);
@@ -664,8 +675,9 @@ export class VaultModule extends LogModule {
 	/** Resume checks expiry synchronously before attempting network renewal. */
 	public refreshAccess(): Promise<void> {
 		if (!this.isUnlocked) return Promise.resolve();
-		this.backgroundSync ??= this.sync()
+		this.backgroundSync ??= this.syncIfReachable()
 			.then((snapshot) => {
+				if (!snapshot) return;
 				if (this.isUnlocked && this.snapshot === snapshot) this.ipcModule.sendToMainWindow("vault:snapshot", snapshot);
 			})
 			.catch((error: unknown) => {
@@ -675,6 +687,15 @@ export class VaultModule extends LogModule {
 				this.backgroundSync = null;
 			});
 		return this.backgroundSync;
+	}
+
+	/**
+	 * Null when the server does not answer: the CLI would hold the requests behind its own network timeouts (TOTP codes...).
+	 * The server is then checked every 30 seconds, and the vault syncs once it answers.
+	 */
+	private async syncIfReachable() {
+		if (!(await this.probeServer())) return null;
+		return this.isUnlocked ? await this.sync() : null;
 	}
 
 	/**

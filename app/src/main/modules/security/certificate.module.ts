@@ -217,7 +217,7 @@ export class CertificateModule extends LogModule {
 
 			let current = leaf;
 			for (let depth = 0; depth < MAX_CHAIN; depth++) {
-				const issuer = trusted.find((c) => c.subject === current.issuer && current.verify(c.publicKey));
+				const issuer = trusted.find((c) => c.ca && isValidNow(c) && c.subject === current.issuer && current.verify(c.publicKey));
 				if (!issuer) return false;
 				if (isSelfSigned(issuer)) return true;
 				current = issuer;

@@ -25,6 +25,8 @@ deb:
     recommends:
         - xdotool
 appImage:
+    # The default is --no-sandbox: AppRun only adds it on systems without unprivileged user namespaces
+    executableArgs: []
     artifactName: ${name}-${version}.${ext}
 # Auto update (electron-updater) from the GitHub releases: generates app-update.yml and the latest*.yml files.
 # Builds never publish (--publish never): scripts/release/release.ts uploads to a draft release.

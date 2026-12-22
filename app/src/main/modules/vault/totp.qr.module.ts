@@ -52,7 +52,7 @@ export class TotpQrModule extends LogModule {
 }
 
 /**
- * Image of the clipboard (Electron 44 only exposes the asynchronous W3C-style API: PNG blobs)
+ * Image of the clipboard (Electron 44+ only exposes the asynchronous W3C-style API: PNG blobs)
  */
 async function readClipboardImage() {
 	for (const item of await clipboard.read()) {
