@@ -18,7 +18,12 @@
 - **Clipboard QR codes**: the screenshot is decoded in the main process; only a valid TOTP value goes back, and other QR codes are refused without echoing their content.
 - **No secret in the logs**: the log decorator records neither parameters nor return values.
 
-> **Known limitation**: `bw serve` has no authentication. While the vault is unlocked, a local process that finds the port can read it (browser requests are refused by the CLI through its `Origin` header check). This is the same model as `bw serve` used on its own.
+- **No local port**: `bw serve` has no authentication, so it never listens. It serves a single socket inherited from the main process and already connected to it (`--hostname fd+connected://3`: a pipe on Windows, a socket pair on Linux). No other process, user or browser page can connect to it.
+- **CLI environment**: the variables that would turn off its certificate checks (`NODE_TLS_REJECT_UNAUTHORIZED`), load code into it or print its requests (`NODE_OPTIONS`, `NODE_DEBUG`...), or replace its settings (`BW_*`) are removed from the environment it inherits.
+- **Launch switches**: the packaged application refuses to start with the Chromium switches that open a debugging port on the page or weaken certificates and isolation (`switches.utils.ts`).
+- **Linux**: the AppImage keeps the Chromium sandbox. Its launcher only turns it off on systems without unprivileged user namespaces (e.g. the default AppArmor policy of Ubuntu 24.04): prefer the `.deb` there. The application folder is only readable by its user.
+
+> **Known limitation**: malware running as the same user can read the memory of the application, record the keyboard or replace its files. No desktop password manager protects against it.
 
 > **Known limitation**: the offline deadline is an ElyVault safeguard, with best-effort clock rollback detection. Someone controlling their computer can bypass it with modified clients, copied CLI caches or exported secrets. Rotate shared credentials when offboarding collaborators; the app cannot revoke secrets already obtained.
 

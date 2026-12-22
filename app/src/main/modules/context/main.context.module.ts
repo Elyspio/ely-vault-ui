@@ -18,7 +18,9 @@ export class MainContextModule {
 		const localAppData = process.env.LOCALAPPDATA || app.getPath("appData");
 		this.#appFolder = path.resolve(localAppData, mainConfig.names.folder);
 
-		if (!fs.existsSync(this.#appFolder)) fs.mkdirSync(this.#appFolder, { recursive: true });
+		if (!fs.existsSync(this.#appFolder)) fs.mkdirSync(this.#appFolder, { recursive: true, mode: 0o700 });
+		// Encrypted vault, tokens and logs: not readable by the other users (Windows protects the user profile itself)
+		if (process.platform !== "win32") fs.chmodSync(this.#appFolder, 0o700);
 
 		return this.#appFolder;
 	}

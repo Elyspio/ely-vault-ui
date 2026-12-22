@@ -165,6 +165,10 @@ class FakeBwServe {
 		this.status = "locked";
 	});
 	public readonly stop = vi.fn(async () => undefined);
+	/** Same rule as the module: a server that cannot lock is stopped */
+	public async lock() {
+		await this.request("POST", "/lock").catch(() => this.stop());
+	}
 	public exitListener: (() => void) | null = null;
 	public onUnexpectedExit(listener: () => void) {
 		this.exitListener = listener;
@@ -463,6 +467,28 @@ describe("VaultModule unlock", () => {
 		expect(await module.unlock("wrong-password")).toMatchObject({ status: "error" });
 		expect(serve.callsTo("POST", "/sync")).toHaveLength(0);
 		expect(module.isUnlocked).toBe(false);
+	});
+
+	it("tells locked without locking again when the state is asked during an unlock", async () => {
+		const { module, serve } = await setup();
+		const gate = serve.hold("POST", "/sync?force=true");
+		const pending = module.unlock(PASSWORD);
+		await vi.waitFor(() => expect(serve.callsTo("POST", "/sync")).toHaveLength(1));
+
+		expect((await module.getState()).status).toBe("locked");
+		expect(serve.callsTo("POST", "/lock")).toHaveLength(0);
+
+		gate.open();
+		expect(await pending).toEqual({ status: "success" });
+		expect(module.isUnlocked).toBe(true);
+		expect(module.verifyReprompt(PASSWORD)).toBe(true);
+	});
+
+	it("still locks a CLI unlocked outside of the application", async () => {
+		const { module, serve } = await setup();
+		serve.status = "unlocked";
+		expect((await module.getState()).status).toBe("locked");
+		expect(serve.status).toBe("locked");
 	});
 
 	it("discards an unlock snapshot when locked during sync", async () => {

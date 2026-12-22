@@ -30,12 +30,12 @@ This file provides guidance to coding agents (Claude Code, Codex, Copilot…) wh
 | Publish GitHub release (Windows host) | `pnpm release` (`scripts/release/release.ts`, see `docs/development/releasing.md`)                                            |
 | Local test vault                     | `pnpm dev:vault:register` / `pnpm dev:vault:seed` (see `docs/development/local-test-server.md`)                                       |
 
-Package manager: **pnpm 12.5.1**, Node **26+**. Build/dev use electron-vite (`config/electron.vite.config.ts`, also injects the renderer CSP), builder config at `config/electron-builder.yml`. The vite-plus toolchain (fmt/lint/test) is configured in `vite.config.ts`; `vite` is aliased to `@voidzero-dev/vite-plus-core` via the pnpm catalog (`pnpm-workspace.yaml`).
+Package manager: **pnpm 12.30.1**, Node **26+**. Build/dev use electron-vite (`config/electron.vite.config.ts`, also injects the renderer CSP), builder config at `config/electron-builder.yml`. The vite-plus toolchain (fmt/lint/test) is configured in `vite.config.ts`; `vite` is aliased to `@voidzero-dev/vite-plus-core` via the pnpm catalog (`pnpm-workspace.yaml`).
 
 ## Architecture
 
 ```text
-Renderer (React, MUI)  ──IPC──▶  Main process  ──HTTP 127.0.0.1──▶  bw serve  ──HTTPS──▶  Vaultwarden
+Renderer (React, MUI)  ──IPC──▶  Main process  ──private socket──▶  bw serve  ──HTTPS──▶  Vaultwarden
    no secrets                    secrets in memory                   (@bitwarden/cli)
 ```
 
@@ -48,7 +48,7 @@ Renderer (React, MUI)  ──IPC──▶  Main process  ──HTTP 127.0.0.1─
 
 ### Main Modules (`src/main/modules/`)
 
-- `bitwarden/` — `BwCliModule` runs the CLI with the Electron binary in Node mode (`ELECTRON_RUN_AS_NODE`); `BwServeModule` manages `bw serve` on 127.0.0.1 with a random port. CLI data isolated in `<appFolder>/bitwarden`.
+- `bitwarden/` — `BwCliModule` runs the CLI with the Electron binary in Node mode (`ELECTRON_RUN_AS_NODE`); `BwServeModule` manages `bw serve` on a private inherited socket (`bw.serve.connection.ts`, no port, one request at a time). CLI data isolated in `<appFolder>/bitwarden`.
 - `vault/` — `VaultModule` (login, unlock, lock, snapshot, secrets on demand, writes), `vault.mapper.ts` (strips secrets before sending items to the renderer), `password.generator.ts`.
   - `vault.writer.ts`: draft merge onto the raw CLI item (only the changed fields, secrets only when given), folder rename planning and folder delete checks.
   - `ssh.keys.ts` / `ssh.key.module.ts`: Ed25519 generation and OpenSSH import with sshpk; the key material stays in the main process behind a one-time token (cleared on lock, expires).
@@ -85,6 +85,8 @@ App folder: `%LOCALAPPDATA%/elyvault` (Linux: Electron `appData`), see `MainCont
 - Secrets in edits are write-only (`SecretChange`): the renderer sends one only when the user typed or cleared it; otherwise the stored value is kept by the main process. Secrets never enter the Redux store.
 - Private SSH keys never go to the renderer: main keeps them behind a one-time token (`vault:ssh:*` answers `{ token, publicKey, keyFingerprint }`).
 - Edits always send the full raw item from `GET /object/item/:id` with the changes applied: the CLI replaces nested objects (login, card, fields) instead of merging them.
+- `bw serve` has no authentication: never make it listen on a port, a named pipe or a socket file, only on the inherited socket.
+- The CLI environment goes through `safeEnv` (`bw.cli.module.ts`): never pass `process.env` as is.
 - Never add an "ignore TLS errors" option; private CAs go through explicit review/approval (`certificate.module.ts`), passed to the CLI and Chromium.
 - Updates come only from the GitHub releases through `electron-updater` (HTTPS + SHA-512 of `latest*.yml`): never add another update source or skip its verification.
 - Keep Electron hardening intact: `sandbox`, `contextIsolation`, no `nodeIntegration`, strict CSP, blocked navigation/new windows, IPC only from the app page, only `http(s)` links opened externally.
